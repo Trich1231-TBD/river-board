@@ -3,7 +3,7 @@
   "video": "assets/videos/white-river-grinds-stocking-stuffer.mp4",
   "title": "WHITE RIVER GRINDS",
   "message": "Café punch cards available — a great stocking stuffer!",
-  "intervalMinutes": 5,
+  "intervalMinutes": 2,
   "maxSeconds": 30,
   "expires": "",
   "muted": true
