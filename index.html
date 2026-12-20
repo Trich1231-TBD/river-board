@@ -162,8 +162,8 @@
     <label>Seconds per slide</label>
     <input id="s_rot" type="number" min="3" max="60">
     <h3 style="margin-top:26px">Advertisement Settings</h3>
-    <p>Show a brief café video between calendar slides. The video must be hosted on this site or another reachable HTTPS address.</p>
-    <label><input id="s_ad_enabled" type="checkbox"> Enable video advertisements</label>
+    <p>Every display now reads the same advertisement settings from <b>ad-config.json</b> on GitHub (checked every 2 minutes). The controls below can preview an ad on this device; change the shared file to update all TVs.</p>
+    <label><input id="s_ad_enabled" type="checkbox"> Enable video advertisements (preview only)</label>
     <label>Video URL or repository filename</label>
     <input id="s_ad_video" placeholder="assets/videos/white-river-grinds-stocking-stuffer.mp4">
     <label>Advertisement title</label>
@@ -178,6 +178,7 @@
     <input id="s_ad_expires" type="date">
     <label><input id="s_ad_muted" type="checkbox"> Mute video (recommended for autoplay)</label>
     <div class="row"><button class="cancel" type="button" onclick="previewAd()">Preview advertisement</button></div>
+    <div class="note" id="adSharedStatus">Shared ad settings: checking…</div>
     <div class="status" id="s_status"></div>
     <div class="row"><button class="cancel" type="button" onclick="checkCalendarFeed()">Check Calendar Feed</button></div>
     <div class="note" id="s_diagnostics" role="status" aria-live="polite" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:220px;overflow:auto"></div>
@@ -218,14 +219,15 @@ const DEFAULT_AD = Object.freeze({
   video:"assets/videos/white-river-grinds-stocking-stuffer.mp4",
   title:"WHITE RIVER GRINDS",
   message:"Café punch cards available — a great stocking stuffer!",
-  intervalMinutes:10,
-  maxSeconds:35,
+  intervalMinutes:5,
+  maxSeconds:30,
   expires:"",
   muted:true
 });
 let AD={...DEFAULT_AD};
 const AD_SETTINGS_KEY="river-board-ad-settings-v1";
-let adTimer=null, adWatchdog=null, adPlaying=false, adLastShown=Date.now(), adAttempted=false;
+let adTimer=null, adWatchdog=null, adPlaying=false, adLastShown=Date.now();
+let sharedAdLoaded=false, adFallbackTimer=null;
 const GRADS = [
   "linear-gradient(135deg,#ff5a3c,#ff2d78)",
   "linear-gradient(135deg,#7b2ff7,#f107a3)",
@@ -244,8 +246,8 @@ const $=id=>document.getElementById(id);
 
 function restoreSettings(){
   try{
-    const ad=JSON.parse(localStorage.getItem(AD_SETTINGS_KEY));
-    if(ad && typeof ad==="object") AD=sanitizeAd({...DEFAULT_AD,...ad});
+    // Previous per-device ad settings are intentionally ignored: ad-config.json
+    // is now the shared source of truth for every lobby display.
   }catch(err){console.warn("Ad settings unavailable:",err);}
   try{
     const settings=JSON.parse(localStorage.getItem(SETTINGS_KEY));
@@ -524,6 +526,7 @@ function openSettings(){
   $("s_ad_max").value=AD.maxSeconds;
   $("s_ad_expires").value=AD.expires;
   $("s_ad_muted").checked=AD.muted;
+  $("adSharedStatus").textContent=sharedAdLoaded?"Shared ad settings connected · Changes here are preview-only":"Shared ad settings unavailable · Using defaults";
   $("s_feed").value=CONFIG.feedUrl; $("s_logo").value=CONFIG.logoUrl;
   $("s_cc").value=CONFIG.churchCenterUrl; $("s_rot").value=CONFIG.rotateSeconds;
   $("s_status").className="status"; $("overlay").classList.add("open");
@@ -579,18 +582,9 @@ async function checkCalendarFeed(){
 }
 
 async function saveSettings(){
-  AD=sanitizeAd({
-    enabled:$("s_ad_enabled").checked,
-    video:$("s_ad_video").value,
-    title:$("s_ad_title").value,
-    message:$("s_ad_message").value,
-    intervalMinutes:$("s_ad_interval").value,
-    maxSeconds:$("s_ad_max").value,
-    expires:$("s_ad_expires").value,
-    muted:$("s_ad_muted").checked
-  });
-  try{localStorage.setItem(AD_SETTINGS_KEY,JSON.stringify(AD));}
-  catch(err){console.warn("Could not save advertisement settings:",err);}
+  // Advertisement configuration is now shared across browsers, not saved locally.
+  // Use Preview to test input values; edit ad-config.json on GitHub to publish changes.
+  AD=sanitizeAd({...AD});
   stopAd();
   adLastShown=Date.now();
   scheduleAd();
@@ -646,6 +640,7 @@ function scheduleAd(){
 }
 function stopAd(){
   clearTimeout(adWatchdog);
+  clearTimeout(adFallbackTimer);
   const video=$("adVideo");
   video.onended=null; video.onerror=null; video.onstalled=null;
   video.pause();video.removeAttribute("src");video.load();
@@ -666,16 +661,27 @@ function showAd(isPreview){
   $("adTitle").textContent=AD.title;
   $("adMessage").textContent=AD.message;
   overlay.classList.add("visible");overlay.setAttribute("aria-hidden","false");
+  video.style.display="block";
   video.muted=AD.muted;video.volume=AD.muted?0:1;
   video.onended=finishAd;
-  video.onerror=()=>{console.warn("Video advertisement failed; resuming calendar.");finishAd();};
+  video.onerror=()=>{console.warn("Video unavailable; showing text-only café message.");showAdFallback();};
   video.onstalled=()=>console.warn("Advertisement video stalled; watchdog will resume calendar.");
   adWatchdog=setTimeout(finishAd,AD.maxSeconds*1000);
   video.src=AD.video; video.load();
   const play=video.play();
   if(play && typeof play.catch==="function")play.catch(err=>{
-    console.warn("Advertisement autoplay blocked; resuming calendar:",err);finishAd();
+    console.warn("Video autoplay blocked; showing the café message:",err);
+    showAdFallback();
   });
+}
+function showAdFallback(){
+  // Never leave the board stuck or silently skip the whole promotion on a
+  // browser that blocks video autoplay; display the branded text instead.
+  const video=$("adVideo");
+  video.pause(); video.style.display="none";
+  $("adOverlay").classList.add("visible");
+  clearTimeout(adFallbackTimer);
+  adFallbackTimer=setTimeout(finishAd,12000);
 }
 function previewAd(){
   // Preview does not require enabling ads or waiting for the interval.
@@ -687,7 +693,24 @@ function previewAd(){
     expires:$("s_ad_expires").value,muted:$("s_ad_muted").checked
   });
   closeSettings();showAd(true);
-  // Previewed values remain in memory; Apply persists them.
+  // Shared config automatically takes precedence on the next sync.
+}
+async function syncSharedAd(){
+  try{
+    const response=await fetch("ad-config.json?v="+Date.now(),{cache:"no-store"});
+    if(!response.ok)throw new Error("HTTP "+response.status);
+    const raw=await response.json();
+    if(!raw || typeof raw!=="object" || Array.isArray(raw))throw new Error("Invalid ad config");
+    const incoming=sanitizeAd({...DEFAULT_AD,...raw});
+    const changed=JSON.stringify(incoming)!==JSON.stringify(AD);
+    AD=incoming; sharedAdLoaded=true;
+    if(changed){
+      if(adPlaying)finishAd();
+      adLastShown=Date.now();scheduleAd();
+    }
+  }catch(err){
+    console.warn("Shared ad settings unavailable; keeping current configuration:",err);
+  }
 }
 function dailyPageRefresh(){
   // A standalone Chromecast browser can remain open for weeks; refresh daily
@@ -708,6 +731,8 @@ function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','
 restoreSettings(); restoreCalendar(); setLogo();
 renderCalendar(); setFeedState("loading"); load();
 scheduleAd();
+syncSharedAd();
+setInterval(syncSharedAd,120000);
 setInterval(dailyPageRefresh,60000);
 window.addEventListener("offline",()=>{
   cancelRequest(); renderCalendar(); setFeedState("saved"); scheduleRefresh(30000);
