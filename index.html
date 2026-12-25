@@ -222,7 +222,7 @@ const DEFAULT_AD = Object.freeze({
   intervalMinutes:5,
   maxSeconds:30,
   expires:"",
-  muted:true
+  muted:false
 });
 let AD={...DEFAULT_AD};
 const AD_SETTINGS_KEY="river-board-ad-settings-v1";
@@ -618,7 +618,7 @@ function sanitizeAd(value){
     intervalMinutes:Math.max(1,Math.min(240,Number(v.intervalMinutes)||10)),
     maxSeconds:Math.max(5,Math.min(120,Number(v.maxSeconds)||35)),
     expires:/^\d{4}-\d{2}-\d{2}$/.test(v.expires||"")?v.expires:"",
-    muted:v.muted!==false
+    muted:v.muted===true
   };
 }
 function adIsEligible(){
@@ -670,8 +670,20 @@ function showAd(isPreview){
   video.src=AD.video; video.load();
   const play=video.play();
   if(play && typeof play.catch==="function")play.catch(err=>{
-    console.warn("Video autoplay blocked; showing the café message:",err);
-    showAdFallback();
+    if(!AD.muted){
+      // Some TV browsers prohibit unmuted autoplay. Retry muted so the video
+      // remains visible rather than losing the entire advertisement.
+      console.warn("Sound autoplay blocked; retrying the video muted:",err);
+      video.muted=true;
+      const retry=video.play();
+      if(retry && typeof retry.catch==="function")retry.catch(error=>{
+        console.warn("Muted video autoplay blocked; showing café message:",error);
+        showAdFallback();
+      });
+    }else{
+      console.warn("Video autoplay blocked; showing the café message:",err);
+      showAdFallback();
+    }
   });
 }
 function showAdFallback(){
