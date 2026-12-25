@@ -6,5 +6,5 @@
   "intervalMinutes": 2,
   "maxSeconds": 30,
   "expires": "",
-  "muted": true
+  "muted": false
 }
